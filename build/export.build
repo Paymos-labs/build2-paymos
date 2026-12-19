@@ -1,0 +1,6 @@
+$out_root/
+{
+  include libpaymos/
+}
+
+export $out_root/libpaymos/$import.target

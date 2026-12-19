@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-build2:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install build2 toolchain and compilers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ clang curl
+          curl -fsSL -o /tmp/build2-toolchain.deb \
+            https://download.build2.org/0.18.1/bindist/ubuntu/ubuntu24.04/x86_64/build2-toolchain_0.18.1-0~ubuntu24.04_amd64.deb
+          echo "fe9300de9afb21d6c8c032955979ab85389597b621e3170c70cd3c1a0e89a2aa  /tmp/build2-toolchain.deb" | sha256sum -c -
+          sudo apt-get install -y /tmp/build2-toolchain.deb
+          b --version
+          bpkg --version
+          bdep --version
+
+      - name: Build and test with GCC (default static+shared, strict warnings)
+        run: |
+          bdep init -C ../build-gcc @gcc cc \
+            config.cxx=g++ \
+            'config.cxx.coptions=-O2 -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow'
+          b
+          b test
+
+      - name: Build and test with Clang (strict warnings)
+        run: |
+          bdep init -C ../build-clang @clang cc \
+            config.cxx=clang++ \
+            'config.cxx.coptions=-O2 -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow'
+          bdep update @clang
+          bdep test @clang
+
+      - name: Build and test with GCC static-only and shared-only + install check
+        run: |
+          bdep init -C ../build-static @static cc config.cxx=g++ config.bin.lib=static config.install.root=/tmp/libpaymos-install-static
+          bdep update @static
+          bdep test @static
+          b install: ../build-static/libpaymos/
+          test -f /tmp/libpaymos-install-static/include/libpaymos/Paymos.h
+
+          bdep init -C ../build-shared @shared cc config.cxx=g++ config.bin.lib=shared config.install.root=/tmp/libpaymos-install-shared
+          bdep update @shared
+          bdep test @shared
+          b install: ../build-shared/libpaymos/
+          test -f /tmp/libpaymos-install-shared/include/libpaymos/Paymos.h
+
+      - name: Build and test with -fno-exceptions -fno-rtti and ASan+UBSan
+        run: |
+          bdep init -C ../build-noexc @noexc cc \
+            config.cxx=g++ \
+            'config.cxx.coptions=-O2 -fno-exceptions -fno-rtti -Wall -Wextra -Werror -pedantic'
+          bdep test @noexc
+
+          bdep init -C ../build-asan @asan cc \
+            config.cxx=g++ \
+            'config.cxx.coptions=-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror' \
+            'config.cxx.loptions=-fsanitize=address,undefined'
+          bdep test @asan
+
+      - name: Verify b dist and end-to-end bpkg repository consumption
+        run: |
+          b dist config.dist.root=/tmp/dist-out config.dist.archives=tar.gz
+          test -f /tmp/dist-out/libpaymos-1.0.0.tar.gz
+
+          mkdir -p /tmp/local-repo/1/stable
+          cp /tmp/dist-out/libpaymos-1.0.0.tar.gz /tmp/local-repo/1/stable/
+          cp repositories.manifest /tmp/local-repo/1/stable/
+          bpkg rep-create /tmp/local-repo/1/stable
+
+          bpkg create -d /tmp/bpkg-consumer cc config.cxx=g++
+          bpkg add -d /tmp/bpkg-consumer /tmp/local-repo/1/stable
+          bpkg fetch -d /tmp/bpkg-consumer --trust-yes
+          bpkg build -d /tmp/bpkg-consumer --yes libpaymos
+          bpkg test -d /tmp/bpkg-consumer libpaymos
+
+  windows-msvc-build2:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup MSVC Developer Shell
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+
+      - name: Install build2 toolchain (Windows MSVC)
+        shell: pwsh
+        run: |
+          $zip = "$env:TEMP\build2-toolchain.zip"
+          Invoke-WebRequest -Uri "https://download.build2.org/0.18.1/bindist/windows/windows10/x86_64/msvc/build2-toolchain-0.18.1-x86_64-windows10-msvc17.zip" -OutFile $zip
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if ($hash -ne "d6b34bcc492d83e6f6a267f7a980a1508850b832a1ef1eed09eaa4b71f02ecfe") {
+            throw "SHA-256 mismatch: $hash"
+          }
+          Expand-Archive -Path $zip -DestinationPath "C:\build2" -Force
+          $binDir = (Get-ChildItem -Path "C:\build2" -Directory | Select-Object -First 1).FullName + "\bin"
+          Add-Content -Path $env:GITHUB_PATH -Value $binDir
+
+      - name: Build and test with MSVC (shared DLL with auto def + static)
+        shell: cmd
+        run: |
+          b --version || exit /b
+          bdep init -C ..\build-msvc-dll @msvc-dll cc config.cxx=cl config.bin.lib=shared || exit /b
+          bdep update @msvc-dll || exit /b
+          bdep test @msvc-dll || exit /b
+          bdep init -C ..\build-msvc-static @msvc-static cc config.cxx=cl config.bin.lib=static || exit /b
+          bdep update @msvc-static || exit /b
+          bdep test @msvc-static || exit /b

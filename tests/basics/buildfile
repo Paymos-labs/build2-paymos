@@ -1,0 +1,6 @@
+import libs = libpaymos%lib{paymos}
+
+./: exe{driver} file{contract.json}
+
+exe{driver}: {hxx ixx txx cxx}{**} $libs
+exe{driver}: test.arguments = "$src_base/contract.json"

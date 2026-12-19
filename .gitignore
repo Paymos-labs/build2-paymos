@@ -1,0 +1,6 @@
+# build2 / bdep local state and out-of-tree build directories
+.bdep/
+*-build/
+build-*/
+*.tar.gz
+*.tar.xz

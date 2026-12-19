@@ -1,0 +1,9 @@
+: 1
+name: libpaymos
+version: 1.0.0
+type: lib
+language: c++
+project: paymos
+summary: Zero-dependency C++17 SDK for Paymos crypto payment signing and\
+ webhook verification
+license: MIT; MIT License.
